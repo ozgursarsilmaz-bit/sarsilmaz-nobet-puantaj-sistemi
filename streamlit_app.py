@@ -1071,10 +1071,33 @@ def egitici_excel_engelleri(izin_data, puantaj_data, personeller, yil, ay):
             notices.append('İzin Excel’inde eğitici listesiyle eşleşmeyen adlar: ' + ', '.join(sorted(unmatched)))
     if puantaj_data:
         wb = openpyxl.load_workbook(BytesIO(puantaj_data), data_only=True)
-        sheets = [ws for ws in wb if 'puantaj' in tr_norm(ws.title)]
-        if len(sheets) != 1:
-            raise ValueError('Dosyada tek bir puantaj sayfası bulunmalıdır.')
-        ws = sheets[0]
+        def puantaj_basligi(ws):
+            header = None
+            for row in ws.iter_rows(max_row=20):
+                for cell in row:
+                    label = tr_norm(cell.value or '').replace(' ', '')
+                    if label in ('adisoyadi', 'adsoyad', 'adsoyadi', 'personel'):
+                        days = {}
+                        for c in row:
+                            try:
+                                d = int(str(c.value).strip())
+                            except (ValueError, TypeError):
+                                continue
+                            if 1 <= d <= 31:
+                                days[d] = c.column
+                        if all(d in days for d in range(1, calendar.monthrange(yil, ay)[1] + 1)):
+                            header = (cell.row, cell.column, days)
+                            break
+                if header:
+                    break
+            return header
+        candidates = [(sheet, puantaj_basligi(sheet)) for sheet in wb if sheet.sheet_state == 'visible']
+        candidates = [(sheet, header) for sheet, header in candidates if header is not None]
+        if not candidates:
+            raise ValueError('Dosyada personel adı ve gün sütunları bulunan bir puantaj sayfası bulunamadı.')
+        if len(candidates) > 1:
+            raise ValueError('Dosyada birden fazla puantaj tablosu bulundu. Tek puantaj içeren dosyayı yükleyiniz.')
+        ws, header = candidates[0]
         period = None
         # Uygulamanın uzman/asistan puantaj şablonundaki dönem hücreleri.
         if isinstance(ws.cell(7, 48).value, (int, float)) and isinstance(ws.cell(8, 48).value, (int, float)):
@@ -1091,26 +1114,6 @@ def egitici_excel_engelleri(izin_data, puantaj_data, personeller, yil, ay):
                 period = found[0]
         if period != (yil, ay):
             raise ValueError('Puantajın yılı/ayı seçili dönemle eşleşmiyor veya dönem bilgisi okunamadı.')
-        header = None
-        for row in ws.iter_rows(max_row=20):
-            for cell in row:
-                label = tr_norm(cell.value or '').replace(' ', '')
-                if label in ('adisoyadi', 'adsoyad', 'adsoyadi', 'personel'):
-                    days = {}
-                    for c in row:
-                        try:
-                            d = int(str(c.value).strip())
-                        except (ValueError, TypeError):
-                            continue
-                        if 1 <= d <= 31:
-                            days[d] = c.column
-                    if all(d in days for d in range(1, calendar.monthrange(yil, ay)[1] + 1)):
-                        header = (cell.row, cell.column, days)
-                        break
-            if header:
-                break
-        if header is None:
-            raise ValueError('Puantajda personel ve 1–31 gün başlıkları okunamadı.')
         rownum, namecol, days = header
         matched = set()
         for row in ws.iter_rows(min_row=rownum + 1):
