@@ -3923,13 +3923,13 @@ elif secilen_modul == "4. Eğitici Destekleme Puan Çizelgesi":
         }
         ilgili_ay_str = f"{ay_adlari_tr[egit_ay]} {egit_yil}"
 
-        font_header = Font(name="Calibri", size=11, bold=False)
-        font_title = Font(name="Calibri", size=11, bold=True)
-        font_red = Font(name="Calibri", size=11, bold=True, color="FF0000")
-        font_table_hdr = Font(name="Calibri", size=11, bold=True)
-        font_date = Font(name="Times New Roman", size=11)
-        font_val = Font(name="Calibri", size=11)
-        font_footer = Font(name="Calibri", size=8.5, italic=False)
+        font_header = Font(name="Calibri", size=10, bold=False)
+        font_title = Font(name="Calibri", size=10, bold=True)
+        font_red = Font(name="Calibri", size=10, bold=True, color="FF0000")
+        font_table_hdr = Font(name="Calibri", size=10, bold=True)
+        font_date = Font(name="Times New Roman", size=10)
+        font_val = Font(name="Calibri", size=10)
+        font_footer = Font(name="Calibri", size=7.5, italic=False)
 
         fill_weekend = PatternFill(start_color="D4D4D4", end_color="D4D4D4", fill_type="solid")
         align_center = Alignment(horizontal="center", vertical="center")
@@ -3945,7 +3945,23 @@ elif secilen_modul == "4. Eğitici Destekleme Puan Çizelgesi":
             sheet_title = sheet_title.replace(".", "").replace("/", "")[:12]
 
             ws = wb.create_sheet(title=sheet_title)
-            ws.views.sheetView[0].showGridLines = True
+            ws.views.sheetView[0].showGridLines = False
+            ws.sheet_properties.pageSetUpPr.fitToPage = True
+            ws.page_setup.orientation = 'portrait'
+            ws.page_setup.paperSize = ws.PAPERSIZE_A4
+            ws.page_setup.fitToWidth = 1
+            ws.page_setup.fitToHeight = 1
+            ws.print_options.horizontalCentered = True
+            ws.page_margins = openpyxl.worksheet.page.PageMargins(
+                left=0.65, right=0.65, top=0.35, bottom=0.45, header=0.15, footer=0.15)
+            for header_row in range(1, 15):
+                ws.row_dimensions[header_row].height = 13
+            ws.row_dimensions[5].height = 10
+            ws.row_dimensions[6].height = 17
+            ws.row_dimensions[11].height = 8
+            ws.row_dimensions[12].height = 8
+            for detail_row in range(7, 11):
+                ws.merge_cells(start_row=detail_row, start_column=2, end_row=detail_row, end_column=3)
 
             ws.merge_cells("A1:C1")
             ws.merge_cells("A2:C2")
@@ -3994,7 +4010,8 @@ elif secilen_modul == "4. Eğitici Destekleme Puan Çizelgesi":
             c_ay = ws.cell(row=10, column=2, value=ilgili_ay_str)
             c_ay.font = font_red
 
-            ws.cell(row=13, column=1, value="* LABORATUVAR KLİNİKLERİ").font = Font(name="Calibri", size=11, bold=True, underline="single")
+            ws.merge_cells("A13:C13")
+            ws.cell(row=13, column=1, value="* LABORATUVAR KLİNİKLERİ").font = Font(name="Calibri", size=10, bold=True, underline="single")
 
             h1 = ws.cell(row=14, column=1, value="GÜN")
             h2 = ws.cell(row=14, column=2, value="PRATİK EĞİTİM ÇALIŞMASI")
@@ -4012,7 +4029,7 @@ elif secilen_modul == "4. Eğitici Destekleme Puan Çizelgesi":
                 teorik_v = r_data["Teorik"]
                 is_weekend = dt_val.weekday() >= 5
 
-                ws.row_dimensions[current_row].height = 19
+                ws.row_dimensions[current_row].height = 14
 
                 c_day = ws.cell(row=current_row, column=1, value=dt_val)
                 c_day.number_format = 'd.mm.yyyy'
@@ -4037,8 +4054,17 @@ elif secilen_modul == "4. Eğitici Destekleme Puan Çizelgesi":
 
                 current_row += 1
 
-            footer_row = 46
-            ws.row_dimensions[footer_row].height = 30
+            # Toplam, açıklama ve imzalar ayın son gününden sonra yerleşir.
+            total_row = current_row
+            ws.row_dimensions[total_row].height = 14
+            for column in (2, 3):
+                letter = get_column_letter(column)
+                cell = ws.cell(total_row, column, f'=SUM({letter}15:{letter}{total_row-1})')
+                cell.font = font_val
+                cell.alignment = align_center
+            footer_row = total_row + 2
+            ws.row_dimensions[footer_row-1].height = 5
+            ws.row_dimensions[footer_row].height = 27
             ws.merge_cells(start_row=footer_row, start_column=1, end_row=footer_row, end_column=3)
             
             c_ft = ws.cell(
@@ -4049,6 +4075,13 @@ elif secilen_modul == "4. Eğitici Destekleme Puan Çizelgesi":
             c_ft.font = font_footer
             c_ft.alignment = align_justify
 
+            signature_row = footer_row + 3
+            ws.row_dimensions[signature_row].height = 18
+            for column, label in [(2, 'Klinik Eğitim Sorumlusu'), (3, 'ONAYLAYAN')]:
+                cell = ws.cell(signature_row, column, label)
+                cell.font = font_header
+                cell.alignment = align_center
+            ws.print_area = f'A1:C{signature_row+3}'
             ws.column_dimensions["A"].width = 18
             ws.column_dimensions["B"].width = 30
             ws.column_dimensions["C"].width = 25
