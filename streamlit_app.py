@@ -2196,7 +2196,8 @@ secilen_modul = st.sidebar.radio(
         "4. Eğitici Destekleme Puan Çizelgesi",
         "5. Uz. Dr. Puantaj Listesi",
         "6. As. Dr. Puantaj Listesi",
-        "7. Ay Sonu Düzenleme"
+        "7. Ay Sonu Düzenleme",
+        "8. Laboratuvar Stok Takip"
     ]
 )
 st.sidebar.markdown("---")
@@ -4267,3 +4268,8 @@ elif secilen_modul == "6. As. Dr. Puantaj Listesi":
 
 elif secilen_modul == "7. Ay Sonu Düzenleme":
     aysonu_ekrani()
+
+
+elif secilen_modul == "8. Laboratuvar Stok Takip":
+    from laboratuvar_stok_modul8 import ekran
+    ekran()
