@@ -123,7 +123,7 @@ def _save_table(data, old_rows, edited):
         if boxes_changed:
             _adjust_entries(item, int(boxes))
         item['pack'] = int(pack)
-        suff_changed = abs(suff - previous['Yeterlilik (ay)']) > 0.001
+        suff_changed = False  # Yeterlilik hesaplanan, salt okunur alandır.
         avg_changed = abs(avg - previous['Aylık Ortalama Tüketim']) > 0.001
         if suff_changed and not avg_changed:
             if suff == 0 and boxes * pack > 0:
@@ -144,6 +144,7 @@ def _edit_rows(data, dept):
             continue
         result.append({'_idx': i, 'Malzeme Adı': item.get('name', ''),
                        'Toplam Kutu': int(_count(item)), 'Kutu İçi Test Sayısı': int(_num(item.get('pack'))),
+                       'Toplam Test': int(_count(item) * _num(item.get('pack'))),
                        'Miat': _dates(item), 'Aylık Ortalama Tüketim': _num(item.get('avg')),
                        'Yeterlilik (ay)': round(_months(item), 2) if _months(item) is not None else 0.0})
     return result
@@ -244,28 +245,85 @@ def ekran():
         if not rows:
             st.info('Bu birimde malzeme bulunmuyor.')
         else:
-            st.caption('Tüm alanlar düzenlenebilir. Miat tarihlerini virgülle ayırın (YYYY-AA-GG). Birden çok miatın kutu dağılımı için alt bölümdeki detay düzenleyicisini kullanın.')
+            st.caption('Toplam Test ve Yeterlilik (ay) otomatik hesaplanır. Diğer alanlardaki değişiklikler hücre düzenlemesi tamamlanınca hemen uygulanır. Miat tarihini aşağıdaki takvimden seçebilirsiniz.')
             frame = pd.DataFrame([{k: v for k, v in r.items() if k != '_idx'} for r in rows])
-            with st.form('stok8_table_form'):
-                edited = st.data_editor(frame, use_container_width=True, hide_index=True, num_rows='fixed', key=f'stok8_table_{dept_edit}',
-                                        column_config={'Malzeme Adı': st.column_config.TextColumn(required=True),
-                                                       'Toplam Kutu': st.column_config.NumberColumn(min_value=0, step=1),
-                                                       'Kutu İçi Test Sayısı': st.column_config.NumberColumn(min_value=0, step=1),
-                                                       'Aylık Ortalama Tüketim': st.column_config.NumberColumn(min_value=0),
-                                                       'Yeterlilik (ay)': st.column_config.NumberColumn(min_value=0)})
-                save = st.form_submit_button('💾 Tablodaki değişiklikleri kaydet', type='primary')
-            if save:
+            editor_key = f'stok8_table_{dept_edit}'
+
+            def _apply_editor_changes():
+                changes = st.session_state.get(editor_key, {}).get('edited_rows', {})
+                if not changes:
+                    return
+                current = _edit_rows(data, dept_edit)
+                modified = pd.DataFrame([{k: v for k, v in r.items() if k != '_idx'} for r in current])
+                for row_index, changed_fields in changes.items():
+                    for field, value in changed_fields.items():
+                        if field not in ('Toplam Test', 'Yeterlilik (ay)', 'Miat'):
+                            modified.at[int(row_index), field] = value
+                subset = [copy.deepcopy(data[r['_idx']]) for r in current]
                 try:
-                    original = [r for r in rows]
-                    # Filtreli satırları özgün listedeki doğru malzemelere eşleştir.
-                    subset = [copy.deepcopy(data[r['_idx']]) for r in rows]
-                    _save_table(subset, original, edited)
-                    for j, r in enumerate(rows):
-                        data[r['_idx']] = subset[j]
-                    st.success('Değişiklikler kaydedildi. Güncel yedeği Dışa Aktar sekmesinden indirin.')
-                    st.rerun()
+                    _save_table(subset, current, modified)
                 except (ValueError, TypeError) as exc:
-                    st.error(f'Kaydedilemedi: {exc}')
+                    st.session_state['stok8_edit_error'] = str(exc)
+                    return
+                for j, r in enumerate(current):
+                    data[r['_idx']] = subset[j]
+                st.session_state.pop('stok8_edit_error', None)
+                # Editörün bekleyen değişiklikleri yeniden uygulanmasın.
+                st.session_state['stok8_editor_revision'] = st.session_state.get('stok8_editor_revision', 0) + 1
+
+            editor_key = f"stok8_table_{dept_edit}_{st.session_state.get('stok8_editor_revision', 0)}"
+            st.data_editor(frame, use_container_width=True, hide_index=True, num_rows='fixed',
+                           key=editor_key, on_change=_apply_editor_changes,
+                           disabled=['Toplam Test', 'Yeterlilik (ay)', 'Miat'],
+                           column_config={'Malzeme Adı': st.column_config.TextColumn(required=True),
+                                          'Toplam Kutu': st.column_config.NumberColumn(min_value=0, step=1),
+                                          'Kutu İçi Test Sayısı': st.column_config.NumberColumn(min_value=0, step=1),
+                                          'Toplam Test': st.column_config.NumberColumn(format='%d'),
+                                          'Miat': st.column_config.TextColumn(help='Tarih seçimi aşağıdadır.'),
+                                          'Aylık Ortalama Tüketim': st.column_config.NumberColumn(min_value=0),
+                                          'Yeterlilik (ay)': st.column_config.NumberColumn(format='%.2f')})
+            if st.session_state.get('stok8_edit_error'):
+                st.error(st.session_state['stok8_edit_error'])
+            st.caption('Değişiklikler otomatik uygulanır. Kalıcı JSON dosyanızı Dışa Aktar sekmesinden indirin.')
+
+            with st.expander('📅 Miat tarihini takvimden seç / değiştir'):
+                indices_for_date = [r['_idx'] for r in rows]
+                selected_idx = st.selectbox('Malzeme seç', indices_for_date,
+                                            format_func=lambda i: data[i].get('name', ''), key='stok8_date_item')
+                date_item = data[selected_idx]
+                existing_dates = [e.get('date') for e in date_item.get('expiryEntries') or [] if e.get('date')]
+                if not existing_dates and date_item.get('expiry'):
+                    existing_dates = [date_item['expiry']]
+                selected_existing = st.selectbox('Düzenlenecek miat', ['Yeni miat ekle'] + existing_dates,
+                                                  key=f'stok8_date_existing_{selected_idx}')
+                try:
+                    default_date = dt.date.fromisoformat(selected_existing) if selected_existing != 'Yeni miat ekle' else dt.date.today()
+                except ValueError:
+                    default_date = dt.date.today()
+                chosen_date = st.date_input('Miat (gün / ay / yıl)', value=default_date,
+                                            format='DD/MM/YYYY', key=f'stok8_date_picker_{selected_idx}_{selected_existing}')
+                if st.button('📅 Seçilen miadı kaydet', key=f'stok8_date_save_{selected_idx}'):
+                    try:
+                        iso = chosen_date.isoformat()
+                        if iso in existing_dates and iso != selected_existing:
+                            raise ValueError('Bu miat tarihi zaten kayıtlı.')
+                        if selected_existing == 'Yeni miat ekle':
+                            entries = copy.deepcopy(date_item.get('expiryEntries') or [])
+                            if entries:
+                                entries.append({'date': iso, 'qty': 0})
+                            else:
+                                entries = [{'date': iso, 'qty': int(_count(date_item))}]
+                            date_item['expiryEntries'] = entries
+                        else:
+                            for entry in date_item.get('expiryEntries') or []:
+                                if entry.get('date') == selected_existing:
+                                    entry['date'] = iso
+                        date_item['expiry'] = min(e.get('date') for e in date_item.get('expiryEntries') or [] if e.get('date'))
+                        date_item['date'] = dt.date.today().isoformat()
+                        st.success('Miat tarihi kaydedildi.')
+                        st.rerun()
+                    except (ValueError, TypeError) as exc:
+                        st.error(str(exc))
             with st.expander('📅 Çoklu miat ve miat bazında kutu miktarlarını düzenle'):
                 indices = [r['_idx'] for r in rows]
                 idx = st.selectbox('Malzeme', indices, format_func=lambda i: data[i].get('name', ''), key='stok8_miat_item')
